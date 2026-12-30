@@ -12,7 +12,11 @@ import { NextResponse, type NextRequest } from "next/server";
  * destination configured, development logs the lead and succeeds; production fails.
  */
 
+/** Google Sheet tabs this API may write to. Anything else falls back to "Leads". */
+type SheetTab = "Leads" | "Review";
+
 type Lead = {
+  sheet: SheetTab;
   formName: string;
   name: string;
   phone: string;
@@ -21,21 +25,30 @@ type Lead = {
   source: string;
   pageUrl: string;
   lang: string;
+  // Review page only
+  rating: string;
+  callback: string;
+  message: string;
 };
 
 const text = (v: unknown, max = 300) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 function parse(body: Record<string, unknown>): Lead | string {
+  const sheet: SheetTab = body.sheet === "Review" ? "Review" : "Leads";
   const lead: Lead = {
-    // Always present: falls back to the main form's name if a client omits it.
-    formName: text(body.formName, 120) || "Book Your Consultation",
+    sheet,
+    // Always present: falls back to each tab's form name if a client omits it.
+    formName: text(body.formName, 120) || (sheet === "Review" ? "review-leads" : "Book Your Consultation"),
     name: text(body.name, 120),
     phone: text(body.phone, 20).replace(/\D/g, ""),
-    concern: text(body.concern),
+    concern: text(body.concern, 2000),
     location: text(body.location),
     source: text(body.source) || "Ayush Mantra landing page",
     pageUrl: text(body.pageUrl, 500),
     lang: text(body.lang, 5),
+    rating: text(body.rating, 2),
+    callback: text(body.callback, 5),
+    message: text(body.message, 2000),
   };
   if (!lead.name) return "Name is required";
   if (lead.phone.length === 12 && lead.phone.startsWith("91")) lead.phone = lead.phone.slice(2);
@@ -43,17 +56,27 @@ function parse(body: Record<string, unknown>): Lead | string {
   return lead;
 }
 
-/** Google Sheet columns, in order. Keep in sync with HEADERS in the Apps Script. */
-const HEADERS = ["Timestamp", "Form Name", "Source", "Name", "Phone", "Concern", "Location", "Language", "URL"];
+/** Google Sheet columns per tab, in order. Keep in sync with SHEETS in the Apps Script. */
+const HEADERS: Record<SheetTab, string[]> = {
+  Leads: ["Timestamp", "Form Name", "Source", "Name", "Phone", "Concern", "Location", "Language", "URL"],
+  Review: ["Timestamp", "Form Name", "Source", "Name", "Phone", "Rating", "Callback", "Message", "URL"],
+};
+
+function rowFor(lead: Lead, timestamp: string): string[] {
+  return lead.sheet === "Review"
+    ? [timestamp, lead.formName, lead.source, lead.name, lead.phone, lead.rating, lead.callback, lead.message, lead.pageUrl]
+    : [timestamp, lead.formName, lead.source, lead.name, lead.phone, lead.concern, lead.location, lead.lang, lead.pageUrl];
+}
 
 async function pushToGAS(lead: Lead, timestamp: string): Promise<boolean | null> {
   const url = process.env.GAS_URL || process.env.NEXT_PUBLIC_GAS_URL;
   if (!url) return null;
-  const row = [timestamp, lead.formName, lead.source, lead.name, lead.phone, lead.concern, lead.location, lead.lang, lead.pageUrl];
+  const headers = HEADERS[lead.sheet];
+  const row = rowFor(lead, timestamp);
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "text/plain" },
-    body: JSON.stringify({ ...lead, timestamp, headers: HEADERS, row }),
+    body: JSON.stringify({ ...lead, timestamp, headers, row }),
     signal: AbortSignal.timeout(15000),
   });
   // Apps Script answers 200 with an HTML error page when the script throws,
@@ -77,7 +100,10 @@ async function pushToTeleCRM(lead: Lead): Promise<boolean | null> {
     headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({
       fields: { phone: `91${lead.phone}`, name: lead.name },
-      actions: [note("Form Name", lead.formName), note("Source", lead.source), note("Concern", lead.concern), note("Location", lead.location), note("URL", lead.pageUrl)],
+      actions:
+        lead.sheet === "Review"
+          ? [note("Form Name", lead.formName), note("Source", lead.source), note("Rating", lead.rating && `${lead.rating}/5`), note("Callback", lead.callback), note("Message", lead.message), note("URL", lead.pageUrl)]
+          : [note("Form Name", lead.formName), note("Source", lead.source), note("Concern", lead.concern), note("Location", lead.location), note("URL", lead.pageUrl)],
     }),
     signal: AbortSignal.timeout(15000),
   });

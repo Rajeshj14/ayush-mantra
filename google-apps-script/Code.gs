@@ -14,27 +14,50 @@
  *    (the /exec URL stays the same).
  *
  * The website (app/api/submissions/route.ts) POSTs JSON like:
- *   { formName, source, name, phone, concern, location, lang, pageUrl, timestamp }
+ *   Landing form: { sheet: "Leads",  formName: "Book Your Consultation", source, name, phone, concern, location, lang, pageUrl, timestamp }
+ *   Review page:  { sheet: "Review", formName: "review-leads", source, name, phone, rating, callback, message, pageUrl, timestamp }
  * and treats the lead as saved ONLY if this script replies {"result":"success"}.
+ * Each tab is created automatically (with its header row) on its first submission.
  */
 
-const SHEET_NAME = "Leads";
-
-// Column order in the sheet. Keep in sync with HEADERS in app/api/submissions/route.ts.
-const HEADERS = ["Timestamp", "Form Name", "Source", "Name", "Phone", "Concern", "Location", "Language", "URL"];
-
-// Which JSON field fills each column.
-const FIELD_FOR = {
-  "Timestamp": "timestamp",
-  "Form Name": "formName",
-  "Source": "source",
-  "Name": "name",
-  "Phone": "phone",
-  "Concern": "concern",
-  "Location": "location",
-  "Language": "lang",
-  "URL": "pageUrl",
+// Tab name → columns, in order, and the JSON field that fills each column.
+// Keep in sync with HEADERS in app/api/submissions/route.ts.
+const SHEETS = {
+  Leads: {
+    formName: "Book Your Consultation",
+    columns: [
+      ["Timestamp", "timestamp"],
+      ["Form Name", "formName"],
+      ["Source", "source"],
+      ["Name", "name"],
+      ["Phone", "phone"],
+      ["Concern", "concern"],
+      ["Location", "location"],
+      ["Language", "lang"],
+      ["URL", "pageUrl"],
+    ],
+  },
+  Review: {
+    formName: "review-leads",
+    columns: [
+      ["Timestamp", "timestamp"],
+      ["Form Name", "formName"],
+      ["Source", "source"],
+      ["Name", "name"],
+      ["Phone", "phone"],
+      ["Rating", "rating"],
+      ["Callback", "callback"],
+      ["Message", "message"],
+      ["URL", "pageUrl"],
+    ],
+  },
 };
+const DEFAULT_SHEET = "Leads";
+
+/** Only known tab names are accepted; anything else goes to the Leads tab. */
+function tabName_(name) {
+  return Object.prototype.hasOwnProperty.call(SHEETS, name) ? name : DEFAULT_SHEET;
+}
 
 /* ───────────────────────── POST: save a lead ───────────────────────── */
 
@@ -58,16 +81,17 @@ function doPost(e) {
     if (!data.timestamp) {
       data.timestamp = Utilities.formatDate(new Date(), "Asia/Kolkata", "dd/MM/yyyy, hh:mm:ss a");
     }
-    if (!data.formName) data.formName = "Book Your Consultation";
+    const tab = tabName_(data.sheet);
+    if (!data.formName) data.formName = SHEETS[tab].formName;
 
-    const sheet = getSheet_();
-    const row = HEADERS.map(function (h) {
-      return safe_(data[FIELD_FOR[h]]);
+    const sheet = getSheet_(tab);
+    const row = SHEETS[tab].columns.map(function (c) {
+      return safe_(data[c[1]]);
     });
     sheet.appendRow(row);
     const rowNumber = sheet.getLastRow();
 
-    return json_({ result: "success", row: rowNumber });
+    return json_({ result: "success", sheet: tab, row: rowNumber });
   } catch (err) {
     console.error(err);
     return json_({ result: "error", message: String(err && err.message ? err.message : err) });
@@ -80,20 +104,29 @@ function doPost(e) {
 
 /* ───────────────────────── GET: health check / read leads ───────────────────────── */
 /**
- *   <exec URL>                          → {"result":"success","status":"ok","sheet":"Leads","totalLeads":N}
- *   <exec URL>?action=leads&key=API_KEY → also returns the latest leads (default 50, max 500 via &limit=)
+ *   <exec URL>                                       → {"result":"success","status":"ok","tabs":{"Leads":N,"Review":N}}
+ *   <exec URL>?action=leads&key=API_KEY              → latest rows of the Leads tab (default 50, max 500 via &limit=)
+ *   <exec URL>?action=leads&sheet=Review&key=API_KEY → latest rows of the Review tab
  *
- * Lead data is only returned with the correct API_KEY (Script properties), never publicly.
+ * Row data is only returned with the correct API_KEY (Script properties), never publicly.
  */
 function doGet(e) {
   try {
     const params = (e && e.parameter) || {};
-    const sheet = getSheet_();
-    const total = Math.max(sheet.getLastRow() - 1, 0);
 
     if (params.action !== "leads") {
-      return json_({ result: "success", status: "ok", sheet: SHEET_NAME, totalLeads: total });
+      const tabs = {};
+      Object.keys(SHEETS).forEach(function (name) {
+        const s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+        tabs[name] = s ? Math.max(s.getLastRow() - 1, 0) : 0;
+      });
+      return json_({ result: "success", status: "ok", tabs: tabs });
     }
+
+    const tab = tabName_(params.sheet);
+    const HEADERS = SHEETS[tab].columns.map(function (c) { return c[0]; });
+    const sheet = getSheet_(tab);
+    const total = Math.max(sheet.getLastRow() - 1, 0);
 
     const apiKey = PropertiesService.getScriptProperties().getProperty("API_KEY");
     if (!apiKey || params.key !== apiKey) {
@@ -101,7 +134,7 @@ function doGet(e) {
     }
 
     const limit = Math.min(Math.max(parseInt(params.limit, 10) || 50, 1), 500);
-    if (total === 0) return json_({ result: "success", totalLeads: 0, leads: [] });
+    if (total === 0) return json_({ result: "success", sheet: tab, totalLeads: 0, leads: [] });
 
     const count = Math.min(limit, total);
     const startRow = sheet.getLastRow() - count + 1;
@@ -114,7 +147,7 @@ function doGet(e) {
       return o;
     });
 
-    return json_({ result: "success", totalLeads: total, leads: leads });
+    return json_({ result: "success", sheet: tab, totalLeads: total, leads: leads });
   } catch (err) {
     console.error(err);
     return json_({ result: "error", message: String(err && err.message ? err.message : err) });
@@ -123,11 +156,13 @@ function doGet(e) {
 
 /* ───────────────────────── helpers ───────────────────────── */
 
-/** Returns the Leads sheet, creating it (with a styled header row) if needed. */
-function getSheet_() {
+/** Returns the named tab, creating it (with a styled header row) if needed. */
+function getSheet_(name) {
+  const tab = tabName_(name);
+  const HEADERS = SHEETS[tab].columns.map(function (c) { return c[0]; });
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sheet = ss.getSheetByName(SHEET_NAME);
-  if (!sheet) sheet = ss.insertSheet(SHEET_NAME);
+  let sheet = ss.getSheetByName(tab);
+  if (!sheet) sheet = ss.insertSheet(tab);
 
   const width = HEADERS.length;
   const current = sheet.getLastRow() > 0 ? sheet.getRange(1, 1, 1, width).getValues()[0] : [];

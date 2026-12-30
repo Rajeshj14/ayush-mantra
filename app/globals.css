@@ -74,6 +74,11 @@ main {
   background: var(--bg);
   color: var(--fg);
 }
+/* Theme variables are animated per section (see backgrounds() in use-landing-animations),
+   so each section resolves its own text colour. */
+:where(main section[data-theme]) {
+  color: var(--fg);
+}
 .container {
   width: 100%;
   max-width: 1320px;

@@ -352,12 +352,33 @@ function sectionPhotos(root: HTMLElement) {
   });
 }
 
-/** Section-driven green ⇄ cream colour transitions on <main>. */
+/**
+ * Section-driven green ⇄ cream colour transitions.
+ *
+ * Performance: tweening the theme variables on <main> restyled every element on the
+ * page on every frame (~40 ms each → visible scroll lag). Instead, <main>'s
+ * background-colour is tweened directly (not inherited, so no restyle of children),
+ * and the text/line variables are tweened only on the sections currently on screen;
+ * off-screen sections switch instantly in a single pass.
+ */
 function backgrounds(root: HTMLElement, reduce: boolean) {
   const main = root.querySelector("main");
   if (!main) return;
   // Not `main > …`: pinned sections are wrapped in a .pin-spacer.
-  root.querySelectorAll<HTMLElement>("main section[data-theme]").forEach((sec) => {
+  const sections = gsap.utils.toArray<HTMLElement>(root.querySelectorAll("main section[data-theme]"));
+  const apply = (theme: (typeof THEMES)[keyof typeof THEMES]) => {
+    const duration = reduce ? 0 : 0.8;
+    const vh = window.innerHeight;
+    const instant: HTMLElement[] = [];
+    sections.forEach((sec) => {
+      const r = sec.getBoundingClientRect();
+      if (duration && r.bottom > 0 && r.top < vh) gsap.to(sec, { ...theme, duration, ease: "power2.out", overwrite: "auto" });
+      else instant.push(sec);
+    });
+    if (instant.length) gsap.set(instant, { ...theme, overwrite: "auto" });
+    gsap.to(main, { backgroundColor: theme["--bg"], duration, ease: "power2.out", overwrite: "auto" });
+  };
+  sections.forEach((sec) => {
     const theme = THEMES[sec.dataset.theme as keyof typeof THEMES];
     const spacer = sec.parentElement?.classList.contains("pin-spacer") ? sec.parentElement : sec;
     ScrollTrigger.create({
@@ -365,7 +386,7 @@ function backgrounds(root: HTMLElement, reduce: boolean) {
       start: "top 50%",
       end: "bottom 50%",
       onToggle: (s) => {
-        if (s.isActive) gsap.to(main, { ...theme, duration: reduce ? 0 : 0.8, ease: "power2.out", overwrite: "auto" });
+        if (s.isActive) apply(theme);
       },
     });
   });
