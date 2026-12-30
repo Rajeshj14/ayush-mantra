@@ -132,7 +132,7 @@ export function Landing() {
         <Treatments t={t} />
         <Why t={t} />
         <HomeCare t={t} />
-        <Doctors t={t} />
+        {SHOW_DOCTORS && <Doctors t={t} />}
         <FirstVisit t={t} />
         <Faq t={t} />
         <FinalCta t={t} />
@@ -141,6 +141,12 @@ export function Landing() {
     </div>
   );
 }
+
+/**
+ * Doctors section is hidden for now (section + its nav link). The code is kept as-is;
+ * set this back to true to show it again.
+ */
+const SHOW_DOCTORS = false;
 
 /* ───────────────────────── header ───────────────────────── */
 
@@ -152,7 +158,7 @@ function Header({ t, lang, setLang }: { t: Copy; lang: Lang; setLang: (l: Lang) 
         <Image className="nav-logo" src="/logos.png" alt="Ayush Mantra" width={200} height={99} priority />
       </a>
       <nav id="site-nav" aria-label="Main">
-        {t.nav.map((n) => (
+        {t.nav.filter((n) => SHOW_DOCTORS || n.href !== "#doctors").map((n) => (
           <a key={n.href} href={n.href} onClick={() => setOpen(false)}>
             {n.label}
           </a>

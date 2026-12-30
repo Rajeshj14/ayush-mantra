@@ -358,35 +358,34 @@ function sectionPhotos(root: HTMLElement) {
  * Performance: tweening the theme variables on <main> restyled every element on the
  * page on every frame (~40 ms each → visible scroll lag). Instead, <main>'s
  * background-colour is tweened directly (not inherited, so no restyle of children),
- * and the text/line variables are tweened only on the sections currently on screen;
- * off-screen sections switch instantly in a single pass.
+ * and the text/line variables are updated only on the active section and its two
+ * neighbours (the only ones that can be on screen): tweened if visible, set instantly
+ * if not. Sections further away get the theme when they become a neighbour.
  */
 function backgrounds(root: HTMLElement, reduce: boolean) {
   const main = root.querySelector("main");
   if (!main) return;
   // Not `main > …`: pinned sections are wrapped in a .pin-spacer.
   const sections = gsap.utils.toArray<HTMLElement>(root.querySelectorAll("main section[data-theme]"));
-  const apply = (theme: (typeof THEMES)[keyof typeof THEMES]) => {
+  const apply = (index: number) => {
+    const theme = THEMES[sections[index].dataset.theme as keyof typeof THEMES];
     const duration = reduce ? 0 : 0.8;
     const vh = window.innerHeight;
-    const instant: HTMLElement[] = [];
-    sections.forEach((sec) => {
+    sections.slice(Math.max(0, index - 1), index + 2).forEach((sec) => {
       const r = sec.getBoundingClientRect();
       if (duration && r.bottom > 0 && r.top < vh) gsap.to(sec, { ...theme, duration, ease: "power2.out", overwrite: "auto" });
-      else instant.push(sec);
+      else gsap.set(sec, { ...theme, overwrite: "auto" });
     });
-    if (instant.length) gsap.set(instant, { ...theme, overwrite: "auto" });
     gsap.to(main, { backgroundColor: theme["--bg"], duration, ease: "power2.out", overwrite: "auto" });
   };
-  sections.forEach((sec) => {
-    const theme = THEMES[sec.dataset.theme as keyof typeof THEMES];
+  sections.forEach((sec, i) => {
     const spacer = sec.parentElement?.classList.contains("pin-spacer") ? sec.parentElement : sec;
     ScrollTrigger.create({
       trigger: spacer,
       start: "top 50%",
       end: "bottom 50%",
       onToggle: (s) => {
-        if (s.isActive) apply(theme);
+        if (s.isActive) apply(i);
       },
     });
   });
@@ -402,18 +401,16 @@ function headerState(root: HTMLElement) {
 /* ───────────────────────── hook ───────────────────────── */
 
 export function useLandingAnimations(rootRef: RefObject<HTMLElement | null>, lang: string) {
-  // One-time global setup: refresh after fonts / images load.
+  // One-time global setup: refresh after fonts / initial load.
+  // Not on every image load: all images have reserved sizes (next/image), so they never
+  // move the layout, and lazy images finishing mid-scroll each forced a full
+  // ScrollTrigger.refresh() (re-measuring every pin) — the main cause of scroll freezes.
   useEffect(() => {
     ScrollTrigger.config({ ignoreMobileResize: true });
     const refresh = () => ScrollTrigger.refresh();
     if (document.readyState !== "complete") window.addEventListener("load", refresh, { once: true });
     document.fonts?.ready.then(refresh);
-    const imgs = Array.from(document.images).filter((i) => !i.complete);
-    imgs.forEach((i) => i.addEventListener("load", refresh, { once: true }));
-    return () => {
-      window.removeEventListener("load", refresh);
-      imgs.forEach((i) => i.removeEventListener("load", refresh));
-    };
+    return () => window.removeEventListener("load", refresh);
   }, []);
 
   // All scroll/ambient animations. Rebuilt (reverted first) when language changes.

@@ -148,7 +148,8 @@ html:not(.js) main > [data-theme="cream"] {
 }
 .wi {
   display: inline-block;
-  will-change: transform;
+  /* No will-change here: it promoted every heading word to its own GPU layer
+     (hundreds of layers), which made scrolling heavy. GSAP's transforms are enough. */
 }
 .w.em .wi {
   font-style: italic;
@@ -423,7 +424,8 @@ html:not(.js) main > [data-theme="cream"] {
 .glow {
   position: absolute;
   border-radius: 50%;
-  filter: blur(40px);
+  /* The radial gradients are already soft; a live blur(40px) on these large,
+     continuously scaling layers cost a lot of GPU time every frame. */
 }
 .glow-a {
   width: 55vw;
@@ -695,10 +697,10 @@ html:not(.js) main > [data-theme="cream"] {
   overflow: hidden;
   padding: clamp(24px, 2.4vw, 34px);
   border-radius: 28px;
-  background: linear-gradient(160deg, rgba(16, 60, 48, 0.86), rgba(8, 33, 26, 0.92));
+  /* Near-opaque instead of backdrop-filter: the blur was barely visible behind a 90%
+     opaque card but was recomputed every frame over the animated hero. */
+  background: linear-gradient(160deg, rgba(16, 60, 48, 0.93), rgba(8, 33, 26, 0.96));
   border: 1px solid rgba(217, 182, 83, 0.3);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   box-shadow: 0 40px 80px -30px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: var(--cream);
 }
